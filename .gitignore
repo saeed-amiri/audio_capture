@@ -9,8 +9,11 @@
 *.description
 *.vtt
 *.txt
-!reuirements.txt
+!requirements.txt
 *.opus
+# Private personal-use service: keep out of git
+apps/worker-audible-record/
+docker/worker-audible-record/
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
