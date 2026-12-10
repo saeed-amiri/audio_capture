@@ -316,6 +316,7 @@ def create_metadata_manifest(
         "source_url": metadata.get("source") or source_url or item.get("url"),
         "audio_path": str(audio_path),
         "output_name": default_output_name(metadata, audio_path),
+        "output_name_default": default_output_name(metadata, audio_path),
         "cover_path": str(cover_path) if cover_path else None,
         "ffmpeg_metadata_fields": FFMPEG_METADATA_KEYS,
         "metadata": metadata,
@@ -462,32 +463,47 @@ def metadata_from_conversion_manifest(
     config: dict[str, Any] | None = None,
     interactive: bool = True,
 ) -> list[dict[str, Any]]:
-    effective_config = config or load_config()
-    items = read_conversion_manifest(manifest_path)
-    resolved_output_dir = Path(output_dir or effective_config.get("paths", {}).get("jobs_root", "data/jobs"))
+    resolved_output_dir = _resolve_output_dir(output_dir, config)
+    root_path, manifests = prepare_metadata_manifests(manifest_path, resolved_output_dir)
 
+    if interactive and not review_metadata_manifest(root_path, interactive=True):
+        return manifests
+    return apply_metadata_manifests(resolved_output_dir)
+
+
+def _resolve_output_dir(output_dir: Path | None, config: dict[str, Any] | None) -> Path:
+    effective_config = config or load_config()
+    return Path(output_dir or effective_config.get("paths", {}).get("jobs_root", "data/jobs"))
+
+
+def prepare_metadata_manifests(
+    manifest_path: Path,
+    output_dir: Path,
+) -> tuple[Path, list[dict[str, Any]]]:
+    """Write a fresh metadata manifest for every converted item without tagging anything."""
     manifests = [
         create_metadata_manifest(
             item=item,
-            output_dir=resolved_output_dir,
+            output_dir=output_dir,
             source_url=item.get("url"),
-            cover_path=find_cover_image(resolved_output_dir / str(item.get("folder_name", ""))),
+            cover_path=find_cover_image(output_dir / str(item.get("folder_name", ""))),
         )
-        for item in items
+        for item in read_conversion_manifest(manifest_path)
     ]
-    root_path = write_root_manifest(resolved_output_dir, manifests)
-    generated_names = {m["audio_path"]: m["output_name"] for m in manifests}
+    return write_root_manifest(output_dir, manifests), manifests
 
-    if interactive:
-        if not review_metadata_manifest(root_path, interactive=True):
-            return manifests
-        manifests = load_reviewed_manifests(root_path)
-        # A name left at its generated default follows edited title/artist.
-        for reviewed in manifests:
-            generated_name = generated_names.get(reviewed["audio_path"])
-            if generated_name is not None and reviewed.get("output_name") in (None, "", generated_name):
-                reviewed["output_name"] = default_output_name(reviewed["metadata"], Path(reviewed["audio_path"]))
-        write_root_manifest(resolved_output_dir, manifests)
+
+def apply_metadata_manifests(output_dir: Path) -> list[dict[str, Any]]:
+    """Tag every item from the (possibly hand-edited) root manifest."""
+    root_path = output_dir / "metadata_manifest.json"
+    manifests = load_reviewed_manifests(root_path)
+    # A name left at its generated default follows edited title/artist.
+    for manifest in manifests:
+        if manifest.get("output_name") in (None, "", manifest.get("output_name_default")):
+            audio_path = Path(manifest["audio_path"])
+            manifest["output_name"] = default_output_name(manifest["metadata"], audio_path)
+            manifest["output_name_default"] = manifest["output_name"]
+    write_root_manifest(output_dir, manifests)
 
     for manifest in manifests:
         apply_metadata_to_file(manifest)

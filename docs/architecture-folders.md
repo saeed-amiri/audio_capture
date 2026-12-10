@@ -28,6 +28,7 @@ All containers mount config read-only at /app/config and use CONFIG_FILE=/app/co
 - docker/worker-download/Dockerfile
 - docker/worker-convert/Dockerfile
 - docker/worker-metadata/Dockerfile
+- docker/ui-gradio/Dockerfile
 - docker/worker-telegram-prep/Dockerfile
 - docker/worker-transcript/Dockerfile
 
@@ -41,6 +42,7 @@ All containers mount config read-only at /app/config and use CONFIG_FILE=/app/co
 - apps/worker-telegram-prep
 - apps/worker-transcript
 - apps/worker-metadata
+- apps/ui-gradio
 
 ## Data
 
@@ -70,3 +72,13 @@ The metadata worker reads `conversion_manifest.json` and tags each converted aud
 - data/jobs/<item_folder>/metadata_manifest.json: copy of the reviewed entry, written after tagging
 
 The compose service mounts `${HOME}/Musik` read-only at the same path so cover images stored there are visible inside the container.
+
+## Gradio UI Scope
+
+The Gradio UI (apps/ui-gradio) is a front end for the workers, not a new pipeline stage:
+
+- ui_core.py: Gradio-free logic (worker commands, JSON file access, streaming runs), unit tested
+- app.py: the Gradio layout, one tab per worker plus a JSON file browser/editor
+- It starts each worker as a subprocess, so its image contains every worker plus their dependencies
+- File access is restricted to `.json` files below the jobs folder (JOBS_ROOT, default data/jobs)
+- The compose port is bound to 127.0.0.1 because the UI has no authentication

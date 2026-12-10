@@ -238,6 +238,14 @@ Pass `--output-dir /app/data/jobs` to point at a different jobs directory.
 Pass `--no-prompt` to skip the review step and apply immediately (for
 automation; run without `-it`).
 
+The two halves can also run separately with `--stage`:
+
+- `--stage prepare <conversion_manifest>`: write `metadata_manifest.json` only
+- `--stage apply`: tag the files from the existing (edited) `metadata_manifest.json`
+  without regenerating it
+
+The web UI uses these two stages.
+
 ### Run with Docker Compose
 
 ```bash
@@ -255,6 +263,50 @@ mounted. The compose service mounts `${HOME}/Musik` read-only at the same path;
 add another volume to `worker-metadata` in `docker-compose.yml` for other
 folders. Rebuild the image after code changes:
 `docker compose build worker-metadata`.
+
+## ui-gradio
+
+A small web UI to run every worker and edit the JSON files, instead of typing
+commands. It has one tab per step:
+
+1. **Discover**: paste a URL and run
+2. **Download**, 3. **Convert**, 4. **Transcript**: pick a manifest and run
+5. **Metadata**: prepare the manifest, edit it in a large JSON editor, save, then
+   apply it to the audio files
+6. **JSON files**: open, edit and save any `.json` file under the jobs folder
+
+Each run streams the worker's output live and shows a status badge. Stop cancels
+the running worker. Only one worker runs at a time. Metadata **Apply** saves the
+editor first, and refuses to run if the JSON is invalid. Invalid JSON is never
+written to disk.
+
+The UI runs the workers as subprocesses, so it needs their dependencies (yt-dlp,
+ffmpeg, Node.js); the Docker image includes them.
+
+The UI has no login and can run workers and write JSON files, so it only listens
+on `127.0.0.1`. File access is limited to `.json` files inside the jobs folder.
+
+Source: [apps/ui-gradio](apps/ui-gradio)
+
+### Run with Docker Compose
+
+```bash
+docker compose up -d ui-gradio
+```
+
+Then open <http://localhost:7860>. The service mounts `./data`, `./config` and
+`${HOME}/Musik` (read-only, for cover images) like the metadata worker. Rebuild
+after code changes: `docker compose build ui-gradio`.
+
+### Run locally
+
+```bash
+uv sync --group ui
+uv run python apps/ui-gradio/app.py
+```
+
+Set `JOBS_ROOT` to use a jobs folder other than `data/jobs`, and
+`GRADIO_SERVER_PORT` to change the port.
 
 ## Typical end-to-end flow
 

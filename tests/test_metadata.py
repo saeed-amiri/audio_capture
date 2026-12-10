@@ -3,6 +3,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -193,6 +194,34 @@ class MetadataWorkerTests(unittest.TestCase):
             self.assertEqual(copy_a["metadata"]["artist"], "Edited Artist")
             self.assertEqual(copy_a["folder_name"], "a")
             self.assertEqual(copy_b["folder_name"], "b")
+
+    def test_prepare_stage_writes_manifest_without_tagging(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            output_dir = Path(tmpdir)
+            conversion = self._write_conversion(output_dir, ["a"])
+            with unittest.mock.patch.object(metadata, "apply_metadata_to_file") as apply:
+                root, manifests = metadata.prepare_metadata_manifests(conversion, output_dir)
+            apply.assert_not_called()
+            self.assertEqual(root, output_dir / "metadata_manifest.json")
+            self.assertEqual(json.loads(root.read_text(encoding="utf-8"))["items"][0]["folder_name"], "a")
+            self.assertEqual(len(manifests), 1)
+
+    def test_apply_stage_uses_saved_edits_and_follows_default_output_name(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            output_dir = Path(tmpdir)
+            conversion = self._write_conversion(output_dir, ["a", "b"])
+            root, _ = metadata.prepare_metadata_manifests(conversion, output_dir)
+            data = json.loads(root.read_text(encoding="utf-8"))
+            data["items"][0]["metadata"].update({"title": "Demo", "artist": "Jane"})
+            data["items"][1]["output_name"] = "Mine.mp3"
+            root.write_text(json.dumps(data), encoding="utf-8")
+
+            applied = []
+            with unittest.mock.patch.object(metadata, "apply_metadata_to_file", applied.append):
+                metadata.apply_metadata_manifests(output_dir)
+
+            self.assertEqual([m["output_name"] for m in applied], ["Demo-Jane.mp3", "Mine.mp3"])
+            self.assertTrue((output_dir / "a" / "metadata_manifest.json").exists())
 
     def test_default_output_name_is_title_dash_artist_with_underscores(self):
         name = metadata.default_output_name(

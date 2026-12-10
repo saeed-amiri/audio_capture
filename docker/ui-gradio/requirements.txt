@@ -1,0 +1,7 @@
+# Runtime dependencies for the Gradio UI, which also runs the workers it starts
+# Install with: pip install -r docker/ui-gradio/requirements.txt
+
+pydantic>=2.8.0
+PyYAML>=6.0
+yt-dlp>=2024.12.0
+gradio>=6,<7
