@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKER_SCRIPTS = {
     "discovery": "apps/worker-discovery/main.py",
     "download": "apps/worker-download/main.py",
+    "trimmer": "apps/worker-trimmer/main.py",
     "convert": "apps/worker-convert/main.py",
     "transcript": "apps/worker-transcript/main.py",
     "metadata": "apps/worker-metadata/main.py",
@@ -64,6 +65,28 @@ def list_manifests(jobs_root: Path) -> list[str]:
     return [name for name in list_json_files(jobs_root) if "/" not in name]
 
 
+def list_audio_files(jobs_root: Path, manifest: str | None = None) -> list[str]:
+    """Audio files for the selected discovery manifest, downloaded formats first."""
+    root = jobs_root.resolve()
+    extensions = {".aac", ".flac", ".m4a", ".mp3", ".ogg", ".opus", ".wav", ".webm"}
+    candidates: set[Path] = set()
+    folders: list[str] | None = None
+    if manifest:
+        try:
+            payload = json.loads(read_json_file(root, manifest))
+            if isinstance(payload, list):
+                folders = [str(item.get("folder_name")) for item in payload if item.get("folder_name")]
+        except (ValueError, json.JSONDecodeError):
+            folders = None
+    if folders:
+        for folder in folders:
+            candidates.update(path for path in (root / folder).glob("*") if path.is_file())
+    else:
+        candidates.update(path for path in root.glob("*/*") if path.is_file())
+    selected = [path.relative_to(root).as_posix() for path in candidates if path.suffix.lower() in extensions]
+    return sorted(selected, key=lambda name: (Path(name).suffix.lower() == ".mp3", name.lower()))
+
+
 def read_json_file(jobs_root: Path, name: str) -> str:
     path = resolve_json_path(jobs_root, name)
     if not path.is_file():
@@ -105,6 +128,9 @@ def build_command(
     url: str | None = None,
     manifest: str | None = None,
     stage: str | None = None,
+    input_file: str | None = None,
+    start: str | None = None,
+    end: str | None = None,
 ) -> list[str]:
     """Build the argv for one worker. Never uses a shell; user input is validated first."""
     if service not in WORKER_SCRIPTS:
@@ -124,7 +150,14 @@ def build_command(
     if not manifest_path.is_file():
         raise ValueError(f"{manifest} does not exist yet. Run the previous step first.")
     command = [*command, str(manifest_path), "--output-dir", str(jobs_root)]
-    if service == "metadata":
+    if service == "trimmer":
+        if not input_file or not start or not end:
+            raise ValueError("Choose an audio file and enter both start and end times")
+        selected = (jobs_root / input_file).resolve()
+        if not selected.is_relative_to(jobs_root.resolve()) or not selected.is_file():
+            raise ValueError("Selected audio file is not inside the jobs directory or does not exist")
+        command += ["--input-file", str(selected), "--start", start.strip(), "--end", end.strip()]
+    elif service == "metadata":
         command += ["--stage", "prepare"]
     return command
 

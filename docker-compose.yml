@@ -51,6 +51,15 @@ services:
       - ./config:/app/config:ro
     entrypoint: ["python", "/app/apps/worker-download/main.py"]
 
+  worker-trimmer:
+    build:
+      context: .
+      dockerfile: docker/worker-trimmer/Dockerfile
+    container_name: audio-capture-worker-trimmer
+    volumes:
+      - ./data:/app/data:rw
+    entrypoint: ["python", "/app/apps/worker-trimmer/main.py"]
+
   worker-convert:
     build:
       context: .

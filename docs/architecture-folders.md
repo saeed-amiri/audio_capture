@@ -26,6 +26,7 @@ All containers mount config read-only at /app/config and use CONFIG_FILE=/app/co
 - docker/ui-streamlit/Dockerfile
 - docker/worker-discovery/Dockerfile
 - docker/worker-download/Dockerfile
+- docker/worker-trimmer/Dockerfile
 - docker/worker-convert/Dockerfile
 - docker/worker-metadata/Dockerfile
 - docker/ui-gradio/Dockerfile
@@ -38,6 +39,7 @@ All containers mount config read-only at /app/config and use CONFIG_FILE=/app/co
 - apps/ui-streamlit
 - apps/worker-discovery
 - apps/worker-download
+- apps/worker-trimmer
 - apps/worker-convert
 - apps/worker-telegram-prep
 - apps/worker-transcript
@@ -55,6 +57,16 @@ All containers mount config read-only at /app/config and use CONFIG_FILE=/app/co
 - data/jobs/<job_id>/reports
 - data/shared/cache
 - data/shared/tmp
+
+## Trimmer Worker Scope
+
+The trimmer runs after download and before conversion. It replaces the selected
+audio file with a trimmed file that keeps the original name and extension. It
+updates the source discovery manifest in place and writes:
+
+- data/jobs/trim_manifest.json: every item with trim data
+- data/jobs/<item_folder>/trim_manifest.json: the selected item's trim record
+- data/jobs/<item_folder>/<source_manifest>.json: full updated source manifest
 
 ## Transcript Worker Scope
 
