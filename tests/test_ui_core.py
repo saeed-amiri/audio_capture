@@ -83,6 +83,24 @@ class BuildCommandTests(unittest.TestCase):
         (self.jobs / "discovery_manifest.json").write_text("{}", encoding="utf-8")
         (self.jobs / "conversion_manifest.json").write_text("{}", encoding="utf-8")
 
+    def test_audio_files_are_limited_to_manifest_folders_and_prefer_non_mp3(self):
+        folder = self.jobs / "a"
+        folder.mkdir()
+        (folder / "voice.webm").write_bytes(b"x")
+        (folder / "converted.mp3").write_bytes(b"x")
+        (folder / "thumb.jpg").write_bytes(b"x")
+        other = self.jobs / "b"
+        other.mkdir()
+        (other / "other.mp3").write_bytes(b"x")
+        (self.jobs / "discovery_manifest.json").write_text(
+            json.dumps([{"folder_name": "a"}]), encoding="utf-8"
+        )
+
+        self.assertEqual(
+            ui_core.list_audio_files(self.jobs, "discovery_manifest.json"),
+            ["a/voice.webm", "a/converted.mp3"],
+        )
+
     def test_discovery_uses_url_and_default_output(self):
         command = ui_core.build_command("discovery", self.jobs, url="  https://youtu.be/x  ")
         self.assertEqual(command[2], "apps/worker-discovery/main.py")
@@ -100,6 +118,29 @@ class BuildCommandTests(unittest.TestCase):
             self.assertEqual(command[2], ui_core.WORKER_SCRIPTS[service])
             self.assertEqual(command[3], str(self.jobs / "discovery_manifest.json"))
             self.assertEqual(command[command.index("--output-dir") + 1], str(self.jobs))
+
+    def test_trimmer_command_has_file_and_times(self):
+        folder = self.jobs / "a"
+        folder.mkdir()
+        audio = folder / "voice.webm"
+        audio.write_bytes(b"x")
+        (self.jobs / "discovery_manifest.json").write_text(
+            json.dumps([{"folder_name": "a"}]), encoding="utf-8"
+        )
+
+        command = ui_core.build_command(
+            "trimmer",
+            self.jobs,
+            manifest="discovery_manifest.json",
+            input_file="a/voice.webm",
+            start="00:00:04",
+            end="00:00:31",
+        )
+        self.assertIn("--input-file", command)
+        self.assertEqual(command[command.index("--start") + 1], "00:00:04")
+        self.assertEqual(command[command.index("--end") + 1], "00:00:31")
+        with self.assertRaises(ValueError):
+            ui_core.build_command("trimmer", self.jobs, manifest="discovery_manifest.json")
 
     def test_metadata_prepare_and_apply_stages(self):
         prepare = ui_core.build_command("metadata", self.jobs, manifest="conversion_manifest.json", stage="prepare")

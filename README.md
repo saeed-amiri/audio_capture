@@ -105,6 +105,50 @@ Pass `--output-dir /app/data/jobs` to change where items are downloaded to
 docker compose run --rm worker-download /app/data/jobs/discovery_manifest.json
 ```
 
+## worker-trimmer
+
+Trims one downloaded audio file in place before conversion. It accepts downloaded
+formats such as WebM/M4A/Opus as well as an existing MP3. FFmpeg writes to a
+temporary sibling first; only after a successful trim is the original file
+replaced under its original name.
+
+The input times can be seconds or clock values, for example `4`, `00:00:04`, or
+`00:00:04.250`. End must be later than start.
+
+The worker:
+
+- updates the selected item in the source manifest with `trim.start`, `trim.end`,
+  normalized seconds, paths, and `trimmed_at`
+- writes `data/jobs/trim_manifest.json` with all items that have trim data
+- writes `data/jobs/<folder_name>/trim_manifest.json` with the selected item
+- copies the full, updated source manifest into the item folder under its
+  original filename
+
+Source: [apps/worker-trimmer](apps/worker-trimmer)
+
+### Run with Docker directly
+
+```bash
+docker build -f docker/worker-trimmer/Dockerfile -t audio-capture-trimmer .
+
+docker run --rm -v "$(pwd)/data:/app/data" audio-capture-trimmer \
+  /app/data/jobs/discovery_manifest.json \
+  --input-file /app/data/jobs/0001__Example/Example.webm \
+  --start 00:00:04 \
+  --end 00:00:31 \
+  --output-dir /app/data/jobs
+```
+
+### Run with Docker Compose
+
+```bash
+docker compose run --rm worker-trimmer \
+  /app/data/jobs/discovery_manifest.json \
+  --input-file /app/data/jobs/0001__Example/Example.webm \
+  --start 00:00:04 \
+  --end 00:00:31
+```
+
 ## worker-convert
 
 Reads a discovery manifest and converts each downloaded item's source audio
@@ -270,10 +314,12 @@ A small web UI to run every worker and edit the JSON files, instead of typing
 commands. It has one tab per step:
 
 1. **Discover**: paste a URL and run
-2. **Download**, 3. **Convert**, 4. **Transcript**: pick a manifest and run
-5. **Metadata**: prepare the manifest, edit it in a large JSON editor, save, then
+2. **Download**: pick a manifest and download it
+3. **Trim**: choose the audio file, enter start/end, and trim it in place
+4. **Convert**, 5. **Transcript**: pick a manifest and run
+6. **Metadata**: prepare the manifest, edit it in a large JSON editor, save, then
    apply it to the audio files
-6. **JSON files**: open, edit and save any `.json` file under the jobs folder
+7. **JSON files**: open, edit and save any `.json` file under the jobs folder
 
 Each run streams the worker's output live and shows a status badge. Stop cancels
 the running worker. Only one worker runs at a time. Metadata **Apply** saves the
@@ -313,6 +359,8 @@ Set `JOBS_ROOT` to use a jobs folder other than `data/jobs`, and
 ```bash
 docker compose run --rm worker-discovery "https://www.youtube.com/watch?v=VIDEO_ID"
 docker compose run --rm worker-download /app/data/jobs/discovery_manifest.json
+docker compose run --rm worker-trimmer /app/data/jobs/discovery_manifest.json \
+  --input-file /app/data/jobs/0001__Example/Example.webm --start 00:00:04 --end 00:00:31
 docker compose run --rm worker-convert /app/data/jobs/discovery_manifest.json
 docker compose run --rm worker-transcript /app/data/jobs/conversion_manifest.json
 docker compose run --rm -it worker-metadata /app/data/jobs/conversion_manifest.json
@@ -324,6 +372,8 @@ docker compose run --rm -it worker-metadata /app/data/jobs/conversion_manifest.j
 uv sync
 uv run python apps/worker-discovery/main.py "https://www.youtube.com/watch?v=VIDEO_ID"
 uv run python apps/worker-download/main.py data/jobs/discovery_manifest.json
+uv run python apps/worker-trimmer/main.py data/jobs/discovery_manifest.json \
+  --input-file data/jobs/0001__Example/Example.webm --start 00:00:04 --end 00:00:31
 uv run python apps/worker-convert/main.py data/jobs/conversion_manifest.json
 uv run python apps/worker-transcript/main.py data/jobs/conversion_manifest.json
 uv run python apps/worker-metadata/main.py data/jobs/conversion_manifest.json

@@ -18,6 +18,7 @@ RUN pip install --no-cache-dir --upgrade pip \
 COPY config /app/config
 COPY apps/worker-discovery /app/apps/worker-discovery
 COPY apps/worker-download /app/apps/worker-download
+COPY apps/worker-trimmer /app/apps/worker-trimmer
 COPY apps/worker-convert /app/apps/worker-convert
 COPY apps/worker-transcript /app/apps/worker-transcript
 COPY apps/worker-metadata /app/apps/worker-metadata

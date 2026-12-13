@@ -10,6 +10,7 @@ from ui_core import (
     build_command,
     file_info,
     get_jobs_root,
+    list_audio_files,
     list_json_files,
     list_manifests,
     read_json_file,
@@ -84,6 +85,11 @@ def manifest_update(current: str | None, default: str):
 
 def files_update(current: str | None):
     choices = list_json_files(JOBS)
+    return gr.update(choices=choices, value=pick(choices, current))
+
+
+def audio_update(current: str | None, manifest: str | None):
+    choices = list_audio_files(JOBS, manifest)
     return gr.update(choices=choices, value=pick(choices, current))
 
 
@@ -189,17 +195,38 @@ def build_app() -> gr.Blocks:
                 manifest_dl = manifest_dropdown("Manifest", DEFAULT_MANIFESTS["discovery"])
                 run_dl, stop_dl, status_dl, log_dl = run_panel()
 
-            with gr.Tab("3 · Convert"):
-                gr.HTML('<p class="note">Converts downloaded audio. Writes conversion_manifest.json.</p>')
+            with gr.Tab("3 · Trim"):
+                gr.HTML(
+                    '<p class="note">Trim one downloaded audio file in place. The original name is kept and '
+                    "the selected file, not a generated copy, is replaced.</p>"
+                )
+                with gr.Row(equal_height=True):
+                    manifest_tm = manifest_dropdown("Manifest", DEFAULT_MANIFESTS["discovery"])
+                    audio_tm = gr.Dropdown(
+                        label="Audio file",
+                        choices=list_audio_files(JOBS, DEFAULT_MANIFESTS["discovery"]),
+                        value=pick(list_audio_files(JOBS, DEFAULT_MANIFESTS["discovery"]), None),
+                        interactive=True,
+                        allow_custom_value=True,
+                        scale=2,
+                    )
+                    refresh_tm = gr.Button("Refresh", variant="secondary", scale=1)
+                with gr.Row(equal_height=True):
+                    start_tm = gr.Textbox(label="Start time", placeholder="00:00:04", lines=1, max_lines=1)
+                    end_tm = gr.Textbox(label="End time", placeholder="00:00:31", lines=1, max_lines=1)
+                run_tm, stop_tm, status_tm, log_tm = run_panel()
+
+            with gr.Tab("4 · Convert"):
+                gr.HTML('<p class="note">Converts trimmed audio. Writes conversion_manifest.json.</p>')
                 manifest_cv = manifest_dropdown("Manifest", DEFAULT_MANIFESTS["discovery"])
                 run_cv, stop_cv, status_cv, log_cv = run_panel()
 
-            with gr.Tab("4 · Transcript"):
+            with gr.Tab("5 · Transcript"):
                 gr.HTML('<p class="note">Collects subtitles or captions. Writes transcript_manifest.json.</p>')
                 manifest_tr = manifest_dropdown("Manifest", DEFAULT_MANIFESTS["conversion"])
                 run_tr, stop_tr, status_tr, log_tr = run_panel()
 
-            with gr.Tab("5 · Metadata"):
+            with gr.Tab("6 · Metadata"):
                 gr.HTML(
                     '<p class="note"><b>1.</b> Prepare the manifest &nbsp; <b>2.</b> Edit and save it below &nbsp; '
                     "<b>3.</b> Apply to the audio files.</p>"
@@ -285,6 +312,27 @@ def build_app() -> gr.Blocks:
             ("transcript", manifest_tr, run_tr, stop_tr, status_tr, log_tr),
         ):
             wire_run(run, stop, make_handler(service), [dropdown], status, log).then(after_run, dropdowns, dropdowns)
+
+        def run_trim(name, audio_file, start, end):
+            yield from stream_worker(
+                "trimmer",
+                manifest=name,
+                input_file=audio_file,
+                start=start,
+                end=end,
+            )
+
+        trim_event = wire_run(
+            run_tm,
+            stop_tm,
+            run_trim,
+            [manifest_tm, audio_tm, start_tm, end_tm],
+            status_tm,
+            log_tm,
+        )
+        trim_event.then(audio_update, [audio_tm, manifest_tm], audio_tm)
+        manifest_tm.change(audio_update, [audio_tm, manifest_tm], audio_tm)
+        refresh_tm.click(audio_update, [audio_tm, manifest_tm], audio_tm)
 
         # Metadata: prepare -> edit -> save -> apply
         def editor_text_after_clean_run(last_status: str):
