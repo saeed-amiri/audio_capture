@@ -37,14 +37,20 @@ def normalize_times(start: str, end: str) -> tuple[float, float]:
     return start_seconds, end_seconds
 
 
-def load_manifest(path: Path) -> list[dict[str, Any]]:
+def load_manifest(path: Path) -> tuple[list[dict[str, Any]] | dict[str, Any], list[dict[str, Any]]]:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         raise ValueError(f"Manifest '{path}' is not valid JSON: {exc}") from exc
-    if not isinstance(payload, list):
-        raise ValueError(f"Manifest '{path}' must contain a JSON array")
-    return payload
+    if isinstance(payload, list):
+        items = payload
+    elif isinstance(payload, dict) and isinstance(payload.get("items"), list):
+        items = payload["items"]
+    else:
+        raise ValueError(f"Manifest '{path}' must be an array or an object containing an 'items' array")
+    if not all(isinstance(item, dict) for item in items):
+        raise ValueError(f"Manifest '{path}' items must all be JSON objects")
+    return payload, items
 
 
 def list_audio_files(folder: Path) -> list[Path]:
@@ -116,7 +122,7 @@ def trim_audio_file(
     end: str,
 ) -> dict[str, Any]:
     """Trim audio in place, then update the source manifest and write trim manifests."""
-    items = load_manifest(manifest_path)
+    document, items = load_manifest(manifest_path)
     normalized_start, normalized_end = normalize_times(start, end)
     audio_path = choose_audio_file(Path(input_file.parent), input_file)
     item = find_item(items, audio_path, output_dir)
@@ -147,7 +153,7 @@ def trim_audio_file(
     item["trim"] = record
     item["output_path"] = str(audio_path)
 
-    write_json_atomic(manifest_path, items)
+    write_json_atomic(manifest_path, document)
     root_manifest = {
         "source_manifest": str(manifest_path),
         "output_dir": str(output_dir),
@@ -156,5 +162,5 @@ def trim_audio_file(
     write_json_atomic(output_dir / "trim_manifest.json", root_manifest)
     item_manifest = audio_path.parent / "trim_manifest.json"
     write_json_atomic(item_manifest, item)
-    write_json_atomic(audio_path.parent / manifest_path.name, items)
+    write_json_atomic(audio_path.parent / manifest_path.name, document)
     return item

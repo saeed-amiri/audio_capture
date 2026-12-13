@@ -437,9 +437,15 @@ def apply_metadata_to_file(manifest: dict[str, Any]) -> dict[str, Any]:
     command = build_ffmpeg_command(audio_path, temp_path, manifest["metadata"])
     result = subprocess.run(command, check=False, capture_output=True, text=True)
     if result.returncode != 0:
+        temp_path.unlink(missing_ok=True)
         raise RuntimeError(result.stderr or "ffmpeg metadata application failed")
 
     temp_path.replace(target_path)
+    removed_original = audio_path.resolve() != target_path.resolve()
+    if removed_original:
+        audio_path.unlink()
+    manifest["output_path"] = str(target_path)
+    manifest["removed_original"] = removed_original
     return manifest
 
 
@@ -508,4 +514,5 @@ def apply_metadata_manifests(output_dir: Path) -> list[dict[str, Any]]:
     for manifest in manifests:
         apply_metadata_to_file(manifest)
         copy_manifest_to_target_dir(manifest)
+    write_root_manifest(output_dir, manifests)
     return manifests

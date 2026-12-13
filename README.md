@@ -257,9 +257,12 @@ Apply metadata now? [Y/n/e]:
 The manifest is re-read after review, so your edits are what gets applied. If
 the edited file is not valid JSON, the run stops and nothing is applied.
 
-The tagged file is written next to the source under `output_name`; the source
-file is kept unless `output_name` equals its name. After tagging, the reviewed
-entry is also copied into that folder as `metadata_manifest.json`. Covers that
+The tagged file is written next to the source under `output_name`. After the
+final file has been written successfully, the original untagged source is
+removed when the final name differs. When `output_name` matches the source name,
+the file is replaced in place. After tagging, the reviewed entry is also copied
+into that folder as `metadata_manifest.json`, including `output_path` and
+`removed_original`. Covers that
 are not JPEG/PNG (for example WebP) are converted to JPEG first, because MP3
 attached pictures need a known image type.
 
