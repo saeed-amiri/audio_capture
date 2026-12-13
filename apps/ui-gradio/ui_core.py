@@ -75,7 +75,13 @@ def list_audio_files(jobs_root: Path, manifest: str | None = None) -> list[str]:
         try:
             payload = json.loads(read_json_file(root, manifest))
             if isinstance(payload, list):
-                folders = [str(item.get("folder_name")) for item in payload if item.get("folder_name")]
+                items = payload
+            elif isinstance(payload, dict):
+                items = payload.get("items")
+            else:
+                items = None
+            if isinstance(items, list):
+                folders = [str(item.get("folder_name")) for item in items if item.get("folder_name")]
         except (ValueError, json.JSONDecodeError):
             folders = None
     if folders:

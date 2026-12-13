@@ -217,11 +217,20 @@ class MetadataWorkerTests(unittest.TestCase):
             root.write_text(json.dumps(data), encoding="utf-8")
 
             applied = []
-            with unittest.mock.patch.object(metadata, "apply_metadata_to_file", applied.append):
+
+            def apply_and_record(manifest):
+                manifest["output_path"] = str(Path(manifest["audio_path"]).parent / manifest["output_name"])
+                manifest["removed_original"] = True
+                applied.append(manifest)
+
+            with unittest.mock.patch.object(metadata, "apply_metadata_to_file", apply_and_record):
                 metadata.apply_metadata_manifests(output_dir)
 
             self.assertEqual([m["output_name"] for m in applied], ["Demo-Jane.mp3", "Mine.mp3"])
             self.assertTrue((output_dir / "a" / "metadata_manifest.json").exists())
+            saved = json.loads(root.read_text(encoding="utf-8"))
+            self.assertTrue(saved["items"][0]["removed_original"])
+            self.assertTrue(saved["items"][0]["output_path"].endswith("Demo-Jane.mp3"))
 
     def test_default_output_name_is_title_dash_artist_with_underscores(self):
         name = metadata.default_output_name(
@@ -253,7 +262,7 @@ class MetadataWorkerTests(unittest.TestCase):
                     )
                 self.assertEqual(applied[0]["output_name"], expected)
 
-    def test_apply_writes_tagged_file_under_output_name_and_keeps_source(self):
+    def test_apply_writes_tagged_file_under_output_name_and_removes_source(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             folder = Path(tmpdir)
             source = folder / "source.mp3"
@@ -261,7 +270,7 @@ class MetadataWorkerTests(unittest.TestCase):
                 ["ffmpeg", "-y", "-f", "lavfi", "-i", "sine=duration=1", str(source)],
                 check=True, capture_output=True,
             )
-            metadata.apply_metadata_to_file(
+            result_manifest = metadata.apply_metadata_to_file(
                 {
                     "audio_path": str(source),
                     "output_name": "../Custom_Name",
@@ -270,7 +279,9 @@ class MetadataWorkerTests(unittest.TestCase):
             )
             tagged = folder / "Custom_Name.mp3"
             self.assertTrue(tagged.exists())
-            self.assertTrue(source.exists())
+            self.assertFalse(source.exists())
+            self.assertTrue(result_manifest["removed_original"])
+            self.assertEqual(result_manifest["output_path"], str(tagged))
             probe = subprocess.run(
                 ["ffprobe", "-v", "error", "-show_entries", "format_tags=artist", "-of", "csv=p=0", str(tagged)],
                 check=True, capture_output=True, text=True,

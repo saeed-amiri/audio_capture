@@ -73,6 +73,34 @@ class TrimmerTests(unittest.TestCase):
             copied_main = json.loads((item_dir / "discovery_manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(copied_main[0]["trim"]["end"], "5")
 
+    def test_conversion_manifest_object_shape_is_preserved(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            jobs = Path(tmpdir)
+            item_dir = jobs / "a"
+            item_dir.mkdir()
+            source = item_dir / "audio.mp3"
+            subprocess.run(
+                ["ffmpeg", "-y", "-f", "lavfi", "-i", "sine=duration=2", str(source)],
+                check=True,
+                capture_output=True,
+            )
+            manifest = jobs / "conversion_manifest.json"
+            document = {
+                "manifest_path": "source.json",
+                "output_dir": str(jobs),
+                "items": [{"index": 1, "folder_name": "a", "title": "A"}],
+            }
+            manifest.write_text(json.dumps(document), encoding="utf-8")
+
+            trimmer.trim_audio_file(manifest, source, jobs, "0", "1")
+
+            updated = json.loads(manifest.read_text(encoding="utf-8"))
+            self.assertIsInstance(updated, dict)
+            self.assertEqual(updated["manifest_path"], "source.json")
+            self.assertEqual(updated["items"][0]["trim"]["end"], "1")
+            copied = json.loads((item_dir / "conversion_manifest.json").read_text(encoding="utf-8"))
+            self.assertIsInstance(copied, dict)
+
     def test_failed_ffmpeg_does_not_replace_source_or_manifest(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             jobs = Path(tmpdir)
