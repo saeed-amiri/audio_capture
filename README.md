@@ -107,18 +107,35 @@ docker compose run --rm worker-download /app/data/jobs/discovery_manifest.json
 
 ## worker-trimmer
 
-Trims one downloaded audio file in place before conversion. It accepts downloaded
-formats such as WebM/M4A/Opus as well as an existing MP3. FFmpeg writes to a
-temporary sibling first; only after a successful trim is the original file
-replaced under its original name.
+Trims a downloaded audio file before conversion, optionally into any number of
+ordered pieces. It accepts downloaded formats such as WebM/M4A/Opus as well as
+an existing MP3. FFmpeg writes every piece to temporary siblings first, so a
+failure does not leave partial output.
 
 The input times can be seconds or clock values, for example `4`, `00:00:04`, or
-`00:00:04.250`. End must be later than start.
+`00:00:04.250`. Each end must be later than its own start. When a range is added, or the
+previous end is edited while the next start is blank, that end is copied into
+the next start. Starts remain editable, and gaps or overlaps are allowed.
+
+By default the source is deleted only after all pieces succeed. Use
+`--keep-source` to keep it. One range with source deletion replaces the source
+under its original name. All other cases use numbered names:
+`original__part_01.ext`, `original__part_02.ext`, and so on.
+
+Each range carries its own final `output_name` and `cover_path`. The Trim tab
+shows both fields beside the range. Blank fields use safe defaults: the source
+name for one range, `source__part_NN.mp3` for multiple ranges, and the matching
+source cover. A selected cover is copied to a piece-specific file, then that
+copied path is stored in the manifest.
 
 The worker:
 
-- updates the selected item in the source manifest with `trim.start`, `trim.end`,
-  normalized seconds, paths, and `trimmed_at`
+- updates the selected item in the source manifest with every `trim.ranges[]`
+  entry, normalized seconds, output paths, cover paths, deletion choice, and
+  `trimmed_at`
+- exposes every piece to Convert, which uses its `output_name` as the converted
+  target and carries `output_name`, `cover_path`, and `piece_index` into
+  conversion_manifest.json
 - writes `data/jobs/trim_manifest.json` with all items that have trim data
 - writes `data/jobs/<folder_name>/trim_manifest.json` with the selected item
 - copies the full, updated source manifest into the item folder under its
@@ -134,8 +151,8 @@ docker build -f docker/worker-trimmer/Dockerfile -t audio-capture-trimmer .
 docker run --rm -v "$(pwd)/data:/app/data" audio-capture-trimmer \
   /app/data/jobs/discovery_manifest.json \
   --input-file /app/data/jobs/0001__Example/Example.webm \
-  --start 00:00:04 \
-  --end 00:00:31 \
+  --range 00:00:04 00:15:00 \
+  --range 00:15:00 00:28:48 \
   --output-dir /app/data/jobs
 ```
 
@@ -145,15 +162,24 @@ docker run --rm -v "$(pwd)/data:/app/data" audio-capture-trimmer \
 docker compose run --rm worker-trimmer \
   /app/data/jobs/discovery_manifest.json \
   --input-file /app/data/jobs/0001__Example/Example.webm \
-  --start 00:00:04 \
-  --end 00:00:31
+  --range 00:00:04 00:15:00 \
+  --range 00:15:00 00:28:48
 ```
+
+Add `--keep-source` to retain the original after all pieces are complete. To set
+piece metadata directly from the CLI, repeat
+`--piece START END FINAL_NAME COVER_PATH`. The legacy `--start START --end END`
+form remains available for a single range.
 
 ## worker-convert
 
 Reads a discovery manifest and converts each downloaded item's source audio
 inside the same item folder (`data/jobs/<folder_name>/`) into the configured
-target format.
+target format. The ordinary no-Trim flow remains one item with its previous
+default name and cover. When an item contains `trim.ranges`, every range's
+`output_path` is converted as a separate result. Convert honors the range's
+`output_name` and passes its `cover_path` and `piece_index` into
+conversion_manifest.json.
 
 By default, the source audio file is kept. Set
 `conversion.remove_original_format: true` to delete the source file after a
@@ -235,6 +261,12 @@ item folder (`.webp`, `.png`, `.jpg`, `.jpeg`). All entries are written to a
 single `<output-dir>/metadata_manifest.json`, which is **rewritten from scratch
 on every run** (it is never appended to).
 
+Each converted piece has its own item. It contains independent `output_name`,
+`cover_path`, and `metadata` values, plus `piece_index`. Piece-specific covers
+created by the trimmer are matched by audio stem, so changing one piece's cover
+or title does not affect another. URLs and missing files are never passed to
+ffmpeg as cover inputs.
+
 Each item has:
 
 - `metadata`: tags to embed (`title`, `artist`, `album_artist`, `album`, `genre`,
@@ -262,7 +294,9 @@ final file has been written successfully, the original untagged source is
 removed when the final name differs. When `output_name` matches the source name,
 the file is replaced in place. After tagging, the reviewed entry is also copied
 into that folder as `metadata_manifest.json`, including `output_path` and
-`removed_original`. Covers that
+`removed_original`. For pieces, the copy is named
+`<final-output-stem>.metadata_manifest.json` so one piece cannot overwrite
+another. Covers that
 are not JPEG/PNG (for example WebP) are converted to JPEG first, because MP3
 attached pictures need a known image type.
 
@@ -318,7 +352,7 @@ commands. It has one tab per step:
 
 1. **Discover**: paste a URL and run
 2. **Download**: pick a manifest and download it
-3. **Trim**: choose the audio file, enter start/end, and trim it in place
+3. **Trim**: optionally add contiguous ranges, setting each piece's output name and cover path
 4. **Convert**, 5. **Transcript**: pick a manifest and run
 6. **Metadata**: prepare the manifest, edit it in a large JSON editor, save, then
    apply it to the audio files

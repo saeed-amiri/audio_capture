@@ -195,6 +195,103 @@ class MetadataWorkerTests(unittest.TestCase):
             self.assertEqual(copy_a["folder_name"], "a")
             self.assertEqual(copy_b["folder_name"], "b")
 
+    def test_prepare_creates_one_metadata_entry_per_converted_piece(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            output_dir = Path(tmpdir)
+            item_dir = output_dir / "a"
+            item_dir.mkdir()
+            shared_cover = item_dir / "cover.webp"
+            shared_cover.write_bytes(b"cover")
+            pieces = [item_dir / "Title__part_01.mp3", item_dir / "Title__part_02.mp3"]
+            covers = [item_dir / "Title__part_01.webp", item_dir / "Title__part_02.webp"]
+            for cover in covers:
+                cover.write_bytes(b"piece cover")
+            for piece in pieces:
+                piece.write_bytes(b"audio")
+            conversion = output_dir / "conversion_manifest.json"
+            conversion.write_text(json.dumps({"items": [
+                {
+                    "index": 1,
+                    "piece_index": 1,
+                    "folder_name": "a",
+                    "title": "Title - Part 01",
+                    "url": "https://example.com",
+                    "output_path": str(pieces[0]),
+                    "output_name": "My_First_Piece.mp3",
+                    "cover_path": str(covers[0]),
+                },
+                {
+                    "index": 1,
+                    "piece_index": 2,
+                    "folder_name": "a",
+                    "title": "Title - Part 02",
+                    "url": "https://example.com",
+                    "output_path": str(pieces[1]),
+                    "output_name": "My_Second_Piece.mp3",
+                    "cover_path": str(covers[1]),
+                },
+            ]}), encoding="utf-8")
+
+            _, manifests = metadata.prepare_metadata_manifests(conversion, output_dir)
+
+            self.assertEqual(len(manifests), 2)
+            self.assertEqual([item["piece_index"] for item in manifests], [1, 2])
+            self.assertEqual([item["output_name"] for item in manifests], [
+                "My_First_Piece.mp3",
+                "My_Second_Piece.mp3",
+            ])
+            self.assertEqual([item["cover_path"] for item in manifests], [str(path) for path in covers])
+
+    def test_each_piece_gets_its_own_manifest_copy_in_shared_folder(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            output_dir = Path(tmpdir)
+            folder = output_dir / "a"
+            folder.mkdir()
+            manifests = [
+                {
+                    "item_index": 1,
+                    "piece_index": 1,
+                    "folder_name": "a",
+                    "audio_path": str(folder / "part1.mp3"),
+                    "output_name": "part1-final.mp3",
+                    "metadata": {"title": "One"},
+                },
+                {
+                    "item_index": 1,
+                    "piece_index": 2,
+                    "folder_name": "a",
+                    "audio_path": str(folder / "part2.mp3"),
+                    "output_name": "part2-final.mp3",
+                    "metadata": {"title": "Two"},
+                },
+            ]
+
+            copied = [metadata.copy_manifest_to_target_dir(manifest) for manifest in manifests]
+
+            self.assertEqual(len(set(copied)), 2)
+            self.assertTrue(all(path.exists() for path in copied))
+            self.assertEqual(json.loads(copied[0].read_text(encoding="utf-8"))["piece_index"], 1)
+            self.assertEqual(json.loads(copied[1].read_text(encoding="utf-8"))["piece_index"], 2)
+
+    def test_url_cover_falls_back_to_local_manifest_cover(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            folder = Path(tmpdir)
+            audio = folder / "source.mp3"
+            local_cover = folder / "source.webp"
+            audio.write_bytes(b"audio")
+            local_cover.write_bytes(b"cover")
+            manifest = {
+                "audio_path": str(audio),
+                "cover_path": str(local_cover),
+                "metadata": {"cover_path": "https://www.youtube.com/watch?v=abc"},
+            }
+
+            with unittest.mock.patch.object(metadata, "prepare_cover_for_metadata", return_value=folder / "source.jpg"):
+                prepared = metadata.resolve_cover_for_manifest(manifest)
+
+            self.assertEqual(prepared, folder / "source.webp")
+            self.assertEqual(manifest["metadata"]["cover_path"], str(local_cover))
+
     def test_prepare_stage_writes_manifest_without_tagging(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             output_dir = Path(tmpdir)

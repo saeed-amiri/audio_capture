@@ -17,12 +17,12 @@ Flow:
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 import json
 import logging
 import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -32,7 +32,6 @@ from convert_helpers import (
     build_conversion_input,
     build_item_output_dir,
     find_convertible_audio_file,
-    find_existing_target_file,
     load_manifest,
     normalize_item_file_names,
 )
@@ -66,6 +65,9 @@ def _skip_item(
         output_path=str(output_path),
         status="skipped",
         removed_original=False,
+        piece_index=item.get("piece_index"),
+        output_name=str(output_path.name) if item.get("piece_index") is not None else None,
+        cover_path=item.get("piece_cover_path"),
     )
 
 
@@ -80,6 +82,9 @@ def _skip_item_disabled(item: dict[str, Any], item_output_dir: Path) -> Converte
         output_path=str(item_output_dir),
         status="skipped",
         removed_original=False,
+        piece_index=item.get("piece_index"),
+        output_name=item.get("piece_output_name"),
+        cover_path=item.get("piece_cover_path"),
     )
 
 
@@ -96,6 +101,9 @@ def _fail_item(
         output_path=str(item_output_dir),
         status="failed",
         removed_original=False,
+        piece_index=item.get("piece_index"),
+        output_name=item.get("piece_output_name"),
+        cover_path=item.get("piece_cover_path"),
         error=error,
     )
 
@@ -129,6 +137,16 @@ def _run_ffmpeg(command: list[str]) -> tuple[int, str]:
 
 
 def _build_target_file_path(item: dict[str, Any], item_output_dir: Path, target_format: str) -> Path:
+    explicit_input = item.get("piece_input_path")
+    requested_name = str(item.get("piece_output_name") or "").strip()
+    if explicit_input:
+        if requested_name:
+            target_name = Path(requested_name).name
+            if Path(target_name).suffix.lower() != f".{target_format}":
+                target_name = str(Path(target_name).with_suffix(f".{target_format}"))
+            return Path(explicit_input).with_name(target_name)
+        return Path(explicit_input).with_suffix(f".{target_format}")
+
     folder_name = str(item.get("folder_name", ""))
     parts = folder_name.split("__", 2)
     if len(parts) == 3 and parts[2]:
@@ -150,13 +168,16 @@ def _convert_single_item(
     normalize_item_file_names(item_output_dir)
 
     conversion_input = build_conversion_input(config)
-    existing_target = find_existing_target_file(
+    explicit_input = item.get("piece_input_path")
+    input_path = Path(str(explicit_input)) if explicit_input else find_convertible_audio_file(
         item_output_dir, conversion_input.target_format
     )
-    input_path = find_convertible_audio_file(
-        item_output_dir, conversion_input.target_format
-    )
+    output_path = _build_target_file_path(item, item_output_dir, conversion_input.target_format)
+    existing_target = output_path if output_path.exists() else None
 
+    if input_path is not None and input_path == output_path:
+        LOGGER.info("Piece is already in target format: %s", output_path)
+        return _skip_item(item, output_path, output_path)
     if existing_target is not None and input_path is None:
         LOGGER.info("Already converted, skipping: %s", existing_target)
         return _skip_item(item, existing_target, existing_target)
@@ -170,11 +191,6 @@ def _convert_single_item(
         LOGGER.warning(message)
         return _skip_item(item, item_output_dir, item_output_dir)
 
-    output_path = _build_target_file_path(
-        item,
-        item_output_dir,
-        conversion_input.target_format,
-    )
     command = _build_ffmpeg_command(
         input_path=input_path,
         output_path=output_path,
@@ -202,7 +218,33 @@ def _convert_single_item(
         output_path=str(output_path),
         status="converted",
         removed_original=removed_original,
+        piece_index=item.get("piece_index"),
+        output_name=output_path.name if item.get("piece_index") is not None else None,
+        cover_path=item.get("piece_cover_path"),
     )
+
+
+def _expand_trimmed_pieces(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    expanded = []
+    for item in items:
+        ranges = item.get("trim", {}).get("ranges") if isinstance(item.get("trim"), dict) else None
+        if not isinstance(ranges, list) or not ranges:
+            expanded.append(item)
+            continue
+        for piece_index, trim_range in enumerate(ranges, start=1):
+            output_path = trim_range.get("output_path")
+            if not output_path:
+                continue
+            piece = dict(item)
+            piece["piece_index"] = int(trim_range.get("index") or piece_index)
+            piece["piece_input_path"] = str(output_path)
+            piece["piece_output_name"] = trim_range.get("output_name")
+            piece["piece_cover_path"] = trim_range.get("cover_path")
+            output_name = str(trim_range.get("output_name") or "").strip()
+            fallback_title = f"{item.get('title', 'Untitled')} Part {piece['piece_index']:02d}"
+            piece["title"] = Path(output_name).stem if output_name else fallback_title
+            expanded.append(piece)
+    return expanded
 
 
 def create_conversion_manifest(result: ConversionResult, output_path: Path) -> Path:
@@ -218,7 +260,7 @@ def convert_from_manifest(
     config: dict[str, Any] | None = None,
 ) -> ConversionResult:
     effective_config = config or load_config()
-    items = load_manifest(manifest_path)
+    items = _expand_trimmed_pieces(load_manifest(manifest_path))
     resolved_output_dir = output_dir or (ROOT / "data" / "jobs")
 
     conversion_cfg = effective_config.get("conversion", {})

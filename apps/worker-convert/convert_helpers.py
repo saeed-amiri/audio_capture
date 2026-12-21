@@ -43,6 +43,9 @@ class ConvertedItem(BaseModel):
     output_path: str = Field(min_length=1)
     status: ConversionStatus
     removed_original: bool = False
+    piece_index: int | None = None
+    output_name: str | None = None
+    cover_path: str | None = None
     error: str | None = None
 
     @field_validator(
@@ -74,10 +77,11 @@ def load_manifest(manifest_path: Path) -> list[dict[str, Any]]:
     with manifest_path.open("r", encoding="utf-8") as handle:
         data = json.load(handle)
 
-    if not isinstance(data, list):
-        raise ValueError(f"Manifest file '{manifest_path}' must contain a JSON array")
-
-    return data
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict) and isinstance(data.get("items"), list):
+        return data["items"]
+    raise ValueError(f"Manifest file '{manifest_path}' must contain an array or an 'items' array")
 
 
 def build_item_output_dir(output_dir: Path, folder_name: str) -> Path:

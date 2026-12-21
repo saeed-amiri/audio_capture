@@ -48,6 +48,16 @@ CSS = """
 .editor .cm-editor { font-size: .85rem; }
 /* The editor measures its height while its tab is hidden, which inflates it; pin the height instead. */
 .editor .cm-scroller { min-height: 520px !important; max-height: 72vh !important; }
+.trim-range-row { flex-wrap: nowrap !important; align-items: center !important; gap: 8px !important; }
+.trim-time-fields { flex: 0 1 46% !important; min-width: 360px !important; }
+.trim-metadata-fields { flex: 1 1 48% !important; min-width: 240px !important; gap: 4px !important; }
+.trim-metadata-fields .block { padding-top: 0 !important; padding-bottom: 0 !important; }
+.trim-remove {
+  flex: 0 0 38px !important;
+  width: 38px !important;
+  min-width: 38px !important;
+  max-width: 38px !important;
+}
 footer { display: none !important; }
 """
 
@@ -172,6 +182,20 @@ def save_editor(name: str | None, text: str):
     return pill("ok", message)
 
 
+def default_piece_values(audio_file: str | None, piece_index: int, piece_count: int) -> tuple[str, str]:
+    if not audio_file:
+        return "", ""
+    source = JOBS / audio_file
+    stem = source.stem if piece_count == 1 else f"{source.stem}__part_{piece_index:02d}"
+    cover = ""
+    for extension in (".webp", ".png", ".jpg", ".jpeg"):
+        candidate = source.with_suffix(extension)
+        if candidate.is_file():
+            cover = str(candidate)
+            break
+    return stem + ".mp3", cover
+
+
 def build_app() -> gr.Blocks:
     with gr.Blocks(title="Audio Capture", fill_width=True) as demo:
         gr.HTML(
@@ -197,8 +221,8 @@ def build_app() -> gr.Blocks:
 
             with gr.Tab("3 · Trim"):
                 gr.HTML(
-                    '<p class="note">Trim one downloaded audio file in place. The original name is kept and '
-                    "the selected file, not a generated copy, is replaced.</p>"
+                    '<p class="note">Trim a downloaded audio file into one or more independently ranged pieces. '
+                    "Choose whether the original should be removed after every piece succeeds.</p>"
                 )
                 with gr.Row(equal_height=True):
                     manifest_tm = manifest_dropdown("Manifest", DEFAULT_MANIFESTS["discovery"])
@@ -211,13 +235,135 @@ def build_app() -> gr.Blocks:
                         scale=2,
                     )
                     refresh_tm = gr.Button("Refresh", variant="secondary", scale=1)
-                with gr.Row(equal_height=True):
-                    start_tm = gr.Textbox(label="Start time", placeholder="00:00:04", lines=1, max_lines=1)
-                    end_tm = gr.Textbox(label="End time", placeholder="00:00:31", lines=1, max_lines=1)
+                delete_source_tm = gr.Checkbox(
+                    label="Delete source after all pieces finish",
+                    value=True,
+                    info="Unchecked: keep the original and write numbered piece files.",
+                )
+                trim_range_count = gr.State(1)
+                trim_range_rows = []
+                trim_range_inputs = []
+                trim_range_remove_buttons = []
+                max_trim_ranges = 24
+                initial_audio = pick(list_audio_files(JOBS, DEFAULT_MANIFESTS["discovery"]), None)
+                for index in range(max_trim_ranges):
+                    default_output, default_cover = default_piece_values(initial_audio, index + 1, 1)
+                    with gr.Row(
+                        equal_height=True,
+                        elem_classes="trim-range-row",
+                        visible=index == 0,
+                    ) as range_row:
+                        with gr.Row(equal_height=True, scale=2, elem_classes="trim-time-fields"):
+                            piece_start = gr.Textbox(
+                                label=f"Piece {index + 1} · Start",
+                                placeholder="00:00:04",
+                                lines=1,
+                                max_lines=1,
+                            )
+                            piece_end = gr.Textbox(
+                                label=f"Piece {index + 1} · End",
+                                placeholder="00:00:31",
+                                lines=1,
+                                max_lines=1,
+                            )
+                        with gr.Column(scale=2, min_width=220, elem_classes="trim-metadata-fields"):
+                            output_name = gr.Textbox(
+                                label="Output name",
+                                show_label=False,
+                                container=False,
+                                interactive=True,
+                                value=default_output,
+                                placeholder="Output name · Final_File_Name.mp3",
+                                lines=1,
+                                max_lines=1,
+                            )
+                            cover_path = gr.Textbox(
+                                label="Cover path",
+                                show_label=False,
+                                container=False,
+                                interactive=True,
+                                value=default_cover,
+                                placeholder="Cover path · /path/to/cover.jpg",
+                                lines=1,
+                                max_lines=1,
+                            )
+                        remove_piece = gr.Button(
+                            "x",
+                            variant="secondary",
+                            size="sm",
+                            scale=0,
+                            min_width=38,
+                            elem_classes="trim-remove",
+                        )
+                    trim_range_rows.append(range_row)
+                    trim_range_inputs.append((piece_start, piece_end, output_name, cover_path))
+                    trim_range_remove_buttons.append(remove_piece)
+
+                trim_field_inputs = [field for row in trim_range_inputs for field in row]
+
+                def trim_updates(count, rows):
+                    flat = [value for row in rows for value in row]
+                    visibility = [gr.update(visible=index < count) for index in range(max_trim_ranges)]
+                    return [count, *flat, *visibility]
+
+                def add_range(count, audio_file, *values):
+                    count = min(int(count), max_trim_ranges)
+                    rows = [list(values[index:index + 4]) for index in range(0, len(values), 4)]
+                    old_count = count
+                    count = min(count + 1, max_trim_ranges)
+                    if count == old_count:
+                        return trim_updates(count, rows)
+                    rows[count - 1][0] = rows[count - 1][0] or rows[count - 2][1]
+                    for index in range(count):
+                        old_output, old_cover = default_piece_values(audio_file, index + 1, old_count)
+                        new_output, new_cover = default_piece_values(audio_file, index + 1, count)
+                        if not rows[index][2] or rows[index][2] == old_output:
+                            rows[index][2] = new_output
+                        if not rows[index][3] or rows[index][3] == old_cover:
+                            rows[index][3] = new_cover
+                    return trim_updates(count, rows)
+
+                def remove_range(count, remove_index, *values):
+                    count = max(1, int(count))
+                    rows = [list(values[index:index + 4]) for index in range(0, len(values), 4)]
+                    if count == 1:
+                        rows[0] = ["", "", "", ""]
+                    else:
+                        rows.pop(remove_index)
+                        rows.append(["", "", "", ""])
+                        count -= 1
+                    return trim_updates(count, rows)
+
+                for index in range(max_trim_ranges - 1):
+                    trim_range_inputs[index][1].blur(
+                        lambda end, current: current or end,
+                        [trim_range_inputs[index][1], trim_range_inputs[index + 1][0]],
+                        trim_range_inputs[index + 1][0],
+                        queue=False,
+                    )
+
+                add_piece = gr.Button("+ Add range", variant="secondary")
+                trim_row_outputs = [trim_range_count, *trim_field_inputs, *trim_range_rows]
+                add_piece.click(
+                    add_range,
+                    [trim_range_count, audio_tm, *trim_field_inputs],
+                    trim_row_outputs,
+                    queue=False,
+                )
+                for index, remove_button in enumerate(trim_range_remove_buttons):
+                    remove_button.click(
+                        lambda count, *values, i=index: remove_range(count, i, *values),
+                        [trim_range_count, *trim_field_inputs],
+                        trim_row_outputs,
+                        queue=False,
+                    )
                 run_tm, stop_tm, status_tm, log_tm = run_panel()
 
             with gr.Tab("4 · Convert"):
-                gr.HTML('<p class="note">Converts trimmed audio. Writes conversion_manifest.json.</p>')
+                gr.HTML(
+                    '<p class="note">Converts every downloaded or trimmed piece. '
+                    "Writes conversion_manifest.json.</p>"
+                )
                 manifest_cv = manifest_dropdown("Manifest", DEFAULT_MANIFESTS["discovery"])
                 run_cv, stop_cv, status_cv, log_cv = run_panel()
 
@@ -228,8 +374,8 @@ def build_app() -> gr.Blocks:
 
             with gr.Tab("6 · Metadata"):
                 gr.HTML(
-                    '<p class="note"><b>1.</b> Prepare the manifest &nbsp; <b>2.</b> Edit and save it below &nbsp; '
-                    "<b>3.</b> Apply to the audio files.</p>"
+                    '<p class="note"><b>1.</b> Prepare one row per converted piece &nbsp; <b>2.</b> Edit each name, '
+                    "cover and tags below &nbsp; <b>3.</b> Apply to every audio file.</p>"
                 )
                 manifest_md = manifest_dropdown("Conversion manifest", DEFAULT_MANIFESTS["conversion"])
                 with gr.Row(equal_height=True):
@@ -313,20 +459,21 @@ def build_app() -> gr.Blocks:
         ):
             wire_run(run, stop, make_handler(service), [dropdown], status, log).then(after_run, dropdowns, dropdowns)
 
-        def run_trim(name, audio_file, start, end):
+        def run_trim(name, audio_file, delete_source, count, *values):
+            rows = [tuple(values[index:index + 4]) for index in range(0, len(values), 4)]
             yield from stream_worker(
                 "trimmer",
                 manifest=name,
                 input_file=audio_file,
-                start=start,
-                end=end,
+                ranges=rows[:int(count)],
+                delete_source=delete_source,
             )
 
         trim_event = wire_run(
             run_tm,
             stop_tm,
             run_trim,
-            [manifest_tm, audio_tm, start_tm, end_tm],
+            [manifest_tm, audio_tm, delete_source_tm, trim_range_count, *trim_field_inputs],
             status_tm,
             log_tm,
         )

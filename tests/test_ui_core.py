@@ -119,6 +119,13 @@ class BuildCommandTests(unittest.TestCase):
             self.assertEqual(command[3], str(self.jobs / "discovery_manifest.json"))
             self.assertEqual(command[command.index("--output-dir") + 1], str(self.jobs))
 
+    def test_validate_trim_ranges_allows_independent_start_times(self):
+        ranges = [("0", "2"), ("3", "00:00:05"), ("4", "6")]
+        self.assertEqual(ui_core.validate_trim_ranges(ranges), ranges)
+        for invalid in ([], [("2", "1")], [("bad", "2")]):
+            with self.subTest(ranges=invalid), self.assertRaises(ValueError):
+                ui_core.validate_trim_ranges(invalid)
+
     def test_trimmer_command_has_file_and_times(self):
         folder = self.jobs / "a"
         folder.mkdir()
@@ -137,10 +144,25 @@ class BuildCommandTests(unittest.TestCase):
             end="00:00:31",
         )
         self.assertIn("--input-file", command)
-        self.assertEqual(command[command.index("--start") + 1], "00:00:04")
-        self.assertEqual(command[command.index("--end") + 1], "00:00:31")
+        range_index = command.index("--range")
+        self.assertEqual(command[range_index + 1 : range_index + 3], ["00:00:04", "00:00:31"])
+        self.assertNotIn("--keep-source", command)
         with self.assertRaises(ValueError):
             ui_core.build_command("trimmer", self.jobs, manifest="discovery_manifest.json")
+
+        multi = ui_core.build_command(
+            "trimmer",
+            self.jobs,
+            manifest="discovery_manifest.json",
+            input_file="a/voice.webm",
+            ranges=[
+                ("0", "2", "First.mp3", str(self.jobs / "a" / "first.jpg")),
+                ("2", "5", "Second.mp3", str(self.jobs / "a" / "second.jpg")),
+            ],
+            delete_source=False,
+        )
+        self.assertEqual(multi.count("--piece"), 2)
+        self.assertIn("--keep-source", multi)
 
     def test_metadata_prepare_and_apply_stages(self):
         prepare = ui_core.build_command("metadata", self.jobs, manifest="conversion_manifest.json", stage="prepare")
