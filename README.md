@@ -113,8 +113,9 @@ an existing MP3. FFmpeg writes every piece to temporary siblings first, so a
 failure does not leave partial output.
 
 The input times can be seconds or clock values, for example `4`, `00:00:04`, or
-`00:00:04.250`. Each end must be later than its own start. Starts are independent,
-so gaps and overlaps are allowed; backwards ranges are rejected before ffmpeg starts.
+`00:00:04.250`. Each end must be later than its own start. When a range is added, or the
+previous end is edited while the next start is blank, that end is copied into
+the next start. Starts remain editable, and gaps or overlaps are allowed.
 
 By default the source is deleted only after all pieces succeed. Use
 `--keep-source` to keep it. One range with source deletion replaces the source

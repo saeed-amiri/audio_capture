@@ -240,94 +240,123 @@ def build_app() -> gr.Blocks:
                     value=True,
                     info="Unchecked: keep the original and write numbered piece files.",
                 )
-                trim_ranges_state = gr.State([["", "", "", ""]])
-
-                @gr.render(inputs=[trim_ranges_state, audio_tm])
-                def render_trim_ranges(rows, audio_file):
-                    def update_range(current_rows, index, field, value):
-                        updated = [list(row) for row in current_rows]
-                        updated[index][field] = str(value).strip()
-                        return updated
-
-                    def add_range(current_rows):
-                        updated = [list(row) for row in current_rows]
-                        updated.append(["", "", "", ""])
-                        return updated
-
-                    def remove_range(current_rows, index):
-                        updated = [list(row) for row in current_rows]
-                        if len(updated) == 1:
-                            return updated
-                        updated.pop(index)
-                        return updated
-
-                    for index, (start_value, end_value, output_value, cover_value) in enumerate(rows):
-                        default_output, default_cover = default_piece_values(audio_file, index + 1, len(rows))
-                        with gr.Row(equal_height=True, elem_classes="trim-range-row"):
-                            with gr.Row(equal_height=True, scale=2, elem_classes="trim-time-fields"):
-                                piece_start = gr.Textbox(
-                                    label=f"Piece {index + 1} · Start",
-                                    value=start_value,
-                                    placeholder="00:00:04",
-                                    lines=1,
-                                    max_lines=1,
-                                )
-                                piece_end = gr.Textbox(
-                                    label=f"Piece {index + 1} · End",
-                                    value=end_value,
-                                    placeholder="00:00:31",
-                                    lines=1,
-                                    max_lines=1,
-                                )
-                            with gr.Column(scale=2, min_width=220, elem_classes="trim-metadata-fields"):
-                                output_name = gr.Textbox(
-                                    label="Output name",
-                                    show_label=False,
-                                    container=False,
-                                    interactive=True,
-                                    value=output_value or default_output,
-                                    placeholder="Output name · Final_File_Name.mp3",
-                                    lines=1,
-                                    max_lines=1,
-                                )
-                                cover_path = gr.Textbox(
-                                    label="Cover path",
-                                    show_label=False,
-                                    container=False,
-                                    interactive=True,
-                                    value=cover_value or default_cover,
-                                    placeholder="Cover path · /path/to/cover.jpg",
-                                    lines=1,
-                                    max_lines=1,
-                                )
-                            remove_piece = gr.Button(
-                                "x",
-                                variant="secondary",
-                                size="sm",
-                                scale=0,
-                                min_width=38,
-                                elem_classes="trim-remove",
+                trim_range_count = gr.State(1)
+                trim_range_rows = []
+                trim_range_inputs = []
+                trim_range_remove_buttons = []
+                max_trim_ranges = 24
+                initial_audio = pick(list_audio_files(JOBS, DEFAULT_MANIFESTS["discovery"]), None)
+                for index in range(max_trim_ranges):
+                    default_output, default_cover = default_piece_values(initial_audio, index + 1, 1)
+                    with gr.Row(
+                        equal_height=True,
+                        elem_classes="trim-range-row",
+                        visible=index == 0,
+                    ) as range_row:
+                        with gr.Row(equal_height=True, scale=2, elem_classes="trim-time-fields"):
+                            piece_start = gr.Textbox(
+                                label=f"Piece {index + 1} · Start",
+                                placeholder="00:00:04",
+                                lines=1,
+                                max_lines=1,
                             )
-                        for component, field in (
-                            (piece_start, 0),
-                            (piece_end, 1),
-                            (output_name, 2),
-                            (cover_path, 3),
-                        ):
-                            component.blur(
-                                lambda current, value, i=index, f=field: update_range(current, i, f, value),
-                                [trim_ranges_state, component],
-                                trim_ranges_state,
+                            piece_end = gr.Textbox(
+                                label=f"Piece {index + 1} · End",
+                                placeholder="00:00:31",
+                                lines=1,
+                                max_lines=1,
                             )
-                        remove_piece.click(
-                            lambda current, i=index: remove_range(current, i),
-                            trim_ranges_state,
-                            trim_ranges_state,
+                        with gr.Column(scale=2, min_width=220, elem_classes="trim-metadata-fields"):
+                            output_name = gr.Textbox(
+                                label="Output name",
+                                show_label=False,
+                                container=False,
+                                interactive=True,
+                                value=default_output,
+                                placeholder="Output name · Final_File_Name.mp3",
+                                lines=1,
+                                max_lines=1,
+                            )
+                            cover_path = gr.Textbox(
+                                label="Cover path",
+                                show_label=False,
+                                container=False,
+                                interactive=True,
+                                value=default_cover,
+                                placeholder="Cover path · /path/to/cover.jpg",
+                                lines=1,
+                                max_lines=1,
+                            )
+                        remove_piece = gr.Button(
+                            "x",
+                            variant="secondary",
+                            size="sm",
+                            scale=0,
+                            min_width=38,
+                            elem_classes="trim-remove",
                         )
+                    trim_range_rows.append(range_row)
+                    trim_range_inputs.append((piece_start, piece_end, output_name, cover_path))
+                    trim_range_remove_buttons.append(remove_piece)
 
-                    add_piece = gr.Button("+ Add range", variant="secondary")
-                    add_piece.click(add_range, trim_ranges_state, trim_ranges_state)
+                trim_field_inputs = [field for row in trim_range_inputs for field in row]
 
+                def trim_updates(count, rows):
+                    flat = [value for row in rows for value in row]
+                    visibility = [gr.update(visible=index < count) for index in range(max_trim_ranges)]
+                    return [count, *flat, *visibility]
+
+                def add_range(count, audio_file, *values):
+                    count = min(int(count), max_trim_ranges)
+                    rows = [list(values[index:index + 4]) for index in range(0, len(values), 4)]
+                    old_count = count
+                    count = min(count + 1, max_trim_ranges)
+                    if count == old_count:
+                        return trim_updates(count, rows)
+                    rows[count - 1][0] = rows[count - 1][0] or rows[count - 2][1]
+                    for index in range(count):
+                        old_output, old_cover = default_piece_values(audio_file, index + 1, old_count)
+                        new_output, new_cover = default_piece_values(audio_file, index + 1, count)
+                        if not rows[index][2] or rows[index][2] == old_output:
+                            rows[index][2] = new_output
+                        if not rows[index][3] or rows[index][3] == old_cover:
+                            rows[index][3] = new_cover
+                    return trim_updates(count, rows)
+
+                def remove_range(count, remove_index, *values):
+                    count = max(1, int(count))
+                    rows = [list(values[index:index + 4]) for index in range(0, len(values), 4)]
+                    if count == 1:
+                        rows[0] = ["", "", "", ""]
+                    else:
+                        rows.pop(remove_index)
+                        rows.append(["", "", "", ""])
+                        count -= 1
+                    return trim_updates(count, rows)
+
+                for index in range(max_trim_ranges - 1):
+                    trim_range_inputs[index][1].blur(
+                        lambda end, current: current or end,
+                        [trim_range_inputs[index][1], trim_range_inputs[index + 1][0]],
+                        trim_range_inputs[index + 1][0],
+                        queue=False,
+                    )
+
+                add_piece = gr.Button("+ Add range", variant="secondary")
+                trim_row_outputs = [trim_range_count, *trim_field_inputs, *trim_range_rows]
+                add_piece.click(
+                    add_range,
+                    [trim_range_count, audio_tm, *trim_field_inputs],
+                    trim_row_outputs,
+                    queue=False,
+                )
+                for index, remove_button in enumerate(trim_range_remove_buttons):
+                    remove_button.click(
+                        lambda count, *values, i=index: remove_range(count, i, *values),
+                        [trim_range_count, *trim_field_inputs],
+                        trim_row_outputs,
+                        queue=False,
+                    )
                 run_tm, stop_tm, status_tm, log_tm = run_panel()
 
             with gr.Tab("4 · Convert"):
@@ -430,12 +459,13 @@ def build_app() -> gr.Blocks:
         ):
             wire_run(run, stop, make_handler(service), [dropdown], status, log).then(after_run, dropdowns, dropdowns)
 
-        def run_trim(name, audio_file, delete_source, ranges):
+        def run_trim(name, audio_file, delete_source, count, *values):
+            rows = [tuple(values[index:index + 4]) for index in range(0, len(values), 4)]
             yield from stream_worker(
                 "trimmer",
                 manifest=name,
                 input_file=audio_file,
-                ranges=[tuple(row) for row in ranges],
+                ranges=rows[:int(count)],
                 delete_source=delete_source,
             )
 
@@ -443,7 +473,7 @@ def build_app() -> gr.Blocks:
             run_tm,
             stop_tm,
             run_trim,
-            [manifest_tm, audio_tm, delete_source_tm, trim_ranges_state],
+            [manifest_tm, audio_tm, delete_source_tm, trim_range_count, *trim_field_inputs],
             status_tm,
             log_tm,
         )
