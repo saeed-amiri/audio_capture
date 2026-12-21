@@ -188,6 +188,63 @@ class ConvertWorkerTests(unittest.TestCase):
             self.assertEqual(result.items[0].status, "skipped")
             self.assertEqual(result.items[0].output_path, str(target_path))
 
+    def test_convert_processes_every_trimmed_piece_in_the_folder(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            jobs_dir = Path(tmpdir) / "jobs"
+            item_dir = jobs_dir / "0001__unknown__My_Video"
+            item_dir.mkdir(parents=True)
+            pieces = [item_dir / "My_Video__part_01.webm", item_dir / "My_Video__part_02.webm"]
+            for piece in pieces:
+                piece.write_text("raw", encoding="utf-8")
+            manifest_path = Path(tmpdir) / "manifest.json"
+            item = {
+                "index": 1,
+                "video_id": "unknown",
+                "title": "My_Video",
+                "url": "https://www.youtube.com/watch?v=abc123",
+                "folder_name": item_dir.name,
+                "trim": {
+                    "ranges": [
+                        {
+                            "index": 1,
+                            "output_path": str(pieces[0]),
+                            "output_name": "First_Chapter.mp3",
+                            "cover_path": str(item_dir / "first.jpg"),
+                        },
+                        {
+                            "index": 2,
+                            "output_path": str(pieces[1]),
+                            "output_name": "Second_Chapter.mp3",
+                            "cover_path": str(item_dir / "second.jpg"),
+                        },
+                    ]
+                },
+            }
+            manifest_path.write_text(json.dumps([item]), encoding="utf-8")
+
+            def _fake_run_ffmpeg(command: list[str]) -> tuple[int, str]:
+                Path(command[-1]).write_text("converted", encoding="utf-8")
+                return 0, ""
+
+            config = {"conversion": {"enabled": True, "target_format": "mp3", "bitrate_kbps": 192}}
+            with patch.object(convert, "_run_ffmpeg", side_effect=_fake_run_ffmpeg):
+                result = convert.convert_from_manifest(manifest_path, output_dir=jobs_dir, config=config)
+
+            self.assertEqual(len(result.items), 2)
+            self.assertEqual([Path(item.output_path).name for item in result.items], [
+                "First_Chapter.mp3",
+                "Second_Chapter.mp3",
+            ])
+            self.assertEqual([item.output_name for item in result.items], [
+                "First_Chapter.mp3",
+                "Second_Chapter.mp3",
+            ])
+            self.assertEqual([item.cover_path for item in result.items], [
+                str(item_dir / "first.jpg"),
+                str(item_dir / "second.jpg"),
+            ])
+            self.assertEqual([item.piece_index for item in result.items], [1, 2])
+
     def test_convert_renames_spaced_source_file_names(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             jobs_dir = Path(tmpdir) / "jobs"

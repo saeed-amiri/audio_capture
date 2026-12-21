@@ -33,6 +33,39 @@ MAX_EDITABLE_BYTES = 5 * 1024 * 1024
 MAX_LOG_CHARS = 200_000
 
 
+def parse_trim_time(value: str) -> float:
+    fields = value.strip().split(":")
+    if not 1 <= len(fields) <= 3 or any(not field for field in fields):
+        raise ValueError(f"Invalid trim time '{value}'")
+    try:
+        parts = [float(field) for field in fields]
+    except ValueError as exc:
+        raise ValueError(f"Invalid trim time '{value}'") from exc
+    if len(parts) == 1:
+        return parts[0]
+    if any(field < 0 or field >= 60 for field in parts[1:]):
+        raise ValueError(f"Invalid trim time '{value}'")
+    if len(parts) == 2:
+        return parts[0] * 60 + parts[1]
+    return parts[0] * 3600 + parts[1] * 60 + parts[2]
+
+
+def validate_trim_ranges(ranges: list[tuple[str, ...]]) -> list[tuple[str, ...]]:
+    if not ranges:
+        raise ValueError("Add at least one trim range")
+    validated = []
+    for index, values in enumerate(ranges, start=1):
+        if len(values) not in {2, 4}:
+            raise ValueError(f"Range {index}: expected times with optional output name and cover path")
+        start, end = values[:2]
+        start_value = parse_trim_time(start)
+        end_value = parse_trim_time(end)
+        if end_value <= start_value:
+            raise ValueError(f"Range {index}: end must be later than start")
+        validated.append(tuple(str(value).strip() for value in values))
+    return validated
+
+
 def get_jobs_root() -> Path:
     return Path(os.environ.get("JOBS_ROOT") or ROOT / "data" / "jobs").resolve()
 
@@ -137,6 +170,8 @@ def build_command(
     input_file: str | None = None,
     start: str | None = None,
     end: str | None = None,
+    ranges: list[tuple[str, ...]] | None = None,
+    delete_source: bool = True,
 ) -> list[str]:
     """Build the argv for one worker. Never uses a shell; user input is validated first."""
     if service not in WORKER_SCRIPTS:
@@ -157,12 +192,19 @@ def build_command(
         raise ValueError(f"{manifest} does not exist yet. Run the previous step first.")
     command = [*command, str(manifest_path), "--output-dir", str(jobs_root)]
     if service == "trimmer":
-        if not input_file or not start or not end:
-            raise ValueError("Choose an audio file and enter both start and end times")
+        requested_ranges = ranges or ([(start or "", end or "")] if start or end else [])
+        if not input_file or not requested_ranges:
+            raise ValueError("Choose an audio file and add at least one complete trim range")
+        requested_ranges = validate_trim_ranges(requested_ranges)
         selected = (jobs_root / input_file).resolve()
         if not selected.is_relative_to(jobs_root.resolve()) or not selected.is_file():
             raise ValueError("Selected audio file is not inside the jobs directory or does not exist")
-        command += ["--input-file", str(selected), "--start", start.strip(), "--end", end.strip()]
+        command += ["--input-file", str(selected)]
+        for values in requested_ranges:
+            flag = "--piece" if len(values) == 4 else "--range"
+            command += [flag, *values]
+        if not delete_source:
+            command += ["--keep-source"]
     elif service == "metadata":
         command += ["--stage", "prepare"]
     return command

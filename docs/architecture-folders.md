@@ -60,13 +60,24 @@ All containers mount config read-only at /app/config and use CONFIG_FILE=/app/co
 
 ## Trimmer Worker Scope
 
-The trimmer runs after download and before conversion. It replaces the selected
-audio file with a trimmed file that keeps the original name and extension. It
-updates the source discovery manifest in place and writes:
+The trimmer runs after download and before conversion. It accepts one or more
+independent ranges. With one range and source deletion enabled it replaces
+the selected file in place; otherwise it writes `__part_NN` files. All piece files
+are staged before commit, and the source is deleted only after every piece succeeds.
 
-- data/jobs/trim_manifest.json: every item with trim data
+Each range may provide `output_name` and `cover_path`. Blank values default to the
+source name/cover for one piece, or `source__part_NN` values for multiple pieces.
+A selected cover is copied to each piece's matching stem. The trimmer updates the
+source manifest in place and writes:
+
+- data/jobs/trim_manifest.json: every item with `trim.ranges[]`
 - data/jobs/<item_folder>/trim_manifest.json: the selected item's trim record
-- data/jobs/<item_folder>/<source_manifest>.json: full updated source manifest
+- data/jobs/<item_folder>/<source_manifest>: full updated source manifest
+
+Convert expands `trim.ranges` into one conversion job per piece and writes
+`piece_index`, `output_name`, `cover_path`, and the piece-specific input/output
+path to conversion_manifest.json. Items without trim data remain single conversion
+items with the existing defaults.
 
 ## Transcript Worker Scope
 
@@ -80,8 +91,14 @@ The transcript worker tries to collect subtitle/transcript artifacts for each it
 The metadata worker reads `conversion_manifest.json` and tags each converted audio file (ID3 tags plus cover art) with FFmpeg. It uses one manifest as the source of truth:
 
 - data/jobs/metadata_manifest.json: rewritten on every run, reviewed/edited by the user, then re-read and applied
-- data/jobs/<item_folder>/<output_name>: tagged file (default `Title-Artist.mp3`); the source file is kept
-- data/jobs/<item_folder>/metadata_manifest.json: copy of the reviewed entry, written after tagging
+- data/jobs/<item_folder>/<output_name>: tagged file (default `Title-Artist.mp3`); the converted source is removed after a successful rename
+- data/jobs/<item_folder>/metadata_manifest.json: copy of a single non-piece entry
+- data/jobs/<item_folder>/<output_stem>.metadata_manifest.json: separate copy for each piece
+
+Trimmed conversion items become one metadata row per piece. The row consumes the
+`output_name` and `cover_path` prepared in Trim, so applying metadata does not
+require renaming pieces or choosing their covers again. Non-trim items continue
+to calculate their normal default output name and shared-folder cover.
 
 The compose service mounts `${HOME}/Musik` read-only at the same path so cover images stored there are visible inside the container.
 

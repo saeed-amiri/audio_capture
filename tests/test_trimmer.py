@@ -73,6 +73,73 @@ class TrimmerTests(unittest.TestCase):
             copied_main = json.loads((item_dir / "discovery_manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(copied_main[0]["trim"]["end"], "5")
 
+    def test_keep_source_creates_numbered_piece_without_removing_original(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            jobs = Path(tmpdir)
+            item_dir = jobs / "a"
+            item_dir.mkdir()
+            source = item_dir / "audio.mp3"
+            (item_dir / "audio.webp").write_bytes(b"cover")
+            subprocess.run(
+                ["ffmpeg", "-y", "-f", "lavfi", "-i", "sine=duration=4", str(source)],
+                check=True,
+                capture_output=True,
+            )
+            manifest = jobs / "discovery_manifest.json"
+            manifest.write_text(json.dumps([{"folder_name": "a", "title": "A"}]), encoding="utf-8")
+
+            result = trimmer.trim_audio_pieces(
+                manifest, source, jobs, [("1", "3")], delete_source=False
+            )
+
+            output = item_dir / "audio__part_01.mp3"
+            self.assertTrue(source.exists())
+            self.assertTrue(output.exists())
+            self.assertFalse(result["trim"]["original_removed"])
+            self.assertEqual(result["trim"]["outputs"], [str(output)])
+            self.assertEqual(result["trim"]["ranges"][0]["output_name"], "audio.mp3")
+            self.assertEqual(result["trim"]["ranges"][0]["cover_path"], str(item_dir / "audio__part_01.webp"))
+
+    def test_multiple_pieces_must_be_contiguous_and_keep_original_name_pattern(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            jobs = Path(tmpdir)
+            item_dir = jobs / "a"
+            item_dir.mkdir()
+            source = item_dir / "chapter.webm"
+            (item_dir / "chapter.webp").write_bytes(b"cover")
+            subprocess.run(
+                ["ffmpeg", "-y", "-f", "lavfi", "-i", "sine=duration=6", "-c:a", "libopus", str(source)],
+                check=True,
+                capture_output=True,
+            )
+            manifest = jobs / "discovery_manifest.json"
+            manifest.write_text(json.dumps([{"folder_name": "a", "title": "A"}]), encoding="utf-8")
+
+            custom_cover = item_dir / "custom-cover.jpg"
+            custom_cover.write_bytes(b"custom cover")
+            result = trimmer.trim_audio_pieces(
+                manifest,
+                source,
+                jobs,
+                [("0", "2", "Chapter_One", str(custom_cover)), ("1", "5", "Chapter_Two", "")],
+                delete_source=True,
+            )
+
+            outputs = [item_dir / "chapter__part_01.webm", item_dir / "chapter__part_02.webm"]
+            self.assertFalse(source.exists())
+            self.assertTrue(all(path.exists() for path in outputs))
+            self.assertTrue((item_dir / "chapter__part_01.jpg").exists())
+            self.assertTrue((item_dir / "chapter__part_02.webp").exists())
+            self.assertTrue(result["trim"]["original_removed"])
+            self.assertEqual(result["trim"]["outputs"], [str(path) for path in outputs])
+            self.assertEqual(result["trim"]["ranges"][0]["output_name"], "Chapter_One.mp3")
+            self.assertEqual(
+                result["trim"]["ranges"][0]["cover_path"],
+                str(item_dir / "chapter__part_01.jpg"),
+            )
+            copied = json.loads((item_dir / "discovery_manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(copied[0]["trim"]["ranges"]), 2)
+
     def test_conversion_manifest_object_shape_is_preserved(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             jobs = Path(tmpdir)

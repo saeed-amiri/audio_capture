@@ -120,11 +120,16 @@ def _ffprobe_metadata(audio_path: Path) -> dict[str, str]:
     return discovered
 
 
-def find_cover_image(item_dir: Path) -> Path | None:
+def find_cover_image(item_dir: Path, audio_path: Path | None = None) -> Path | None:
     if not item_dir.exists():
         return None
 
     preferred = [".webp", ".png", ".jpg", ".jpeg"]
+    if audio_path is not None:
+        for suffix in preferred:
+            matching = audio_path.with_suffix(suffix)
+            if matching.is_file():
+                return matching
     for suffix in preferred:
         matches = sorted(item_dir.glob(f"*{suffix}"))
         if matches:
@@ -297,7 +302,7 @@ def create_metadata_manifest(
     item_output_dir = output_dir / str(item.get("folder_name", ""))
     audio_path = Path(item.get("output_path") or item.get("input_path") or item_output_dir)
     if not cover_path:
-        cover_path = find_cover_image(item_output_dir)
+        cover_path = find_cover_image(item_output_dir, audio_path)
 
     metadata = build_metadata_map(
         audio_path=audio_path,
@@ -307,16 +312,22 @@ def create_metadata_manifest(
         cover_path=cover_path,
         metadata_override=metadata_override,
     )
+    default_name = default_output_name(metadata, audio_path)
+    requested_name = str(item.get("output_name") or "").strip()
+    output_name = Path(requested_name).name if requested_name else default_name
+    if output_name and not Path(output_name).suffix:
+        output_name += audio_path.suffix
 
     manifest = {
         "item_index": int(item.get("index", 0) or 0),
+        "piece_index": item.get("piece_index"),
         "folder_name": item.get("folder_name"),
         "video_id": item.get("video_id"),
         "title": metadata.get("title") or item.get("title"),
         "source_url": metadata.get("source") or source_url or item.get("url"),
         "audio_path": str(audio_path),
-        "output_name": default_output_name(metadata, audio_path),
-        "output_name_default": default_output_name(metadata, audio_path),
+        "output_name": output_name,
+        "output_name_default": output_name if not requested_name else None,
         "cover_path": str(cover_path) if cover_path else None,
         "ffmpeg_metadata_fields": FFMPEG_METADATA_KEYS,
         "metadata": metadata,
@@ -424,10 +435,30 @@ def review_metadata_manifest(
     return True
 
 
+def resolve_cover_for_manifest(manifest: dict[str, Any]) -> Path | None:
+    audio_path = Path(manifest["audio_path"])
+    candidates = [manifest.get("metadata", {}).get("cover_path"), manifest.get("cover_path")]
+    for candidate in candidates:
+        if candidate and not str(candidate).lower().startswith(("http://", "https://")):
+            path = Path(candidate)
+            if path.is_file():
+                manifest["metadata"]["cover_path"] = str(path)
+                manifest["cover_path"] = str(path)
+                return path
+    matching = find_cover_image(audio_path.parent, audio_path)
+    if matching:
+        manifest["metadata"]["cover_path"] = str(matching)
+        manifest["cover_path"] = str(matching)
+        return matching
+    manifest["metadata"].pop("cover_path", None)
+    manifest["cover_path"] = None
+    return None
+
+
 def apply_metadata_to_file(manifest: dict[str, Any]) -> dict[str, Any]:
     audio_path = Path(manifest["audio_path"])
-    cover_path = manifest["metadata"].get("cover_path")
-    prepared_cover = prepare_cover_for_metadata(cover_path, output_dir=audio_path.parent)
+    cover_path = resolve_cover_for_manifest(manifest)
+    prepared_cover = prepare_cover_for_metadata(cover_path, output_dir=audio_path.parent) if cover_path else None
     if prepared_cover:
         manifest["metadata"]["cover_path"] = str(prepared_cover)
         manifest["cover_path"] = str(prepared_cover)
@@ -450,7 +481,11 @@ def apply_metadata_to_file(manifest: dict[str, Any]) -> dict[str, Any]:
 
 
 def copy_manifest_to_target_dir(manifest: dict[str, Any]) -> Path:
-    path = resolve_output_path(manifest).parent / "metadata_manifest.json"
+    target = resolve_output_path(manifest)
+    filename = "metadata_manifest.json"
+    if manifest.get("piece_index") is not None:
+        filename = f"{target.stem}.metadata_manifest.json"
+    path = target.parent / filename
     path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     return path
 
@@ -492,7 +527,10 @@ def prepare_metadata_manifests(
             item=item,
             output_dir=output_dir,
             source_url=item.get("url"),
-            cover_path=find_cover_image(output_dir / str(item.get("folder_name", ""))),
+            cover_path=item.get("cover_path") or find_cover_image(
+                output_dir / str(item.get("folder_name", "")),
+                Path(item.get("output_path") or item.get("input_path") or ""),
+            ),
         )
         for item in read_conversion_manifest(manifest_path)
     ]
